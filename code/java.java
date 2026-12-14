@@ -131,10 +131,14 @@ public class Main {
         } catch (Throwable ignored) {}
     }
 
+    private static int cachedSendIcon = -1;
+
     private static void hookContentPreviewViewer() {
         try {
             for (Method m : ContentPreviewViewer.class.getDeclaredMethods()) {
-                if ("showMenuFor".equals(m.getName())) {
+                final String mName = m.getName();
+                if ("showMenuFor".equals(mName) || "open".equals(mName)) {
+                    final long delayMs = "open".equals(mName) ? 880L : 40L;
                     hooks.add(XposedBridge.hookMethod(m, new XC_MethodHook() {
                         @Override
                         public void afterHookedMethod(MethodHookParam param) {
@@ -149,7 +153,7 @@ public class Main {
                                         Log.e(TAG, "addPreviewButton error", t);
                                     }
                                 }
-                            }, 40);
+                            }, delayMs);
                         }
                     }));
                 }
@@ -168,8 +172,8 @@ public class Main {
                         public void beforeHookedMethod(MethodHookParam param) {
                             if (!enabled || !blockRecents) return;
                             if (param.args == null || param.args.length < 3) return;
+                            if (!(param.args[2] instanceof TLRPC.Document)) return;
                             TLRPC.Document doc = (TLRPC.Document) param.args[2];
-                            if (doc == null) return;
                             TLRPC.InputStickerSet set = MessageObject.getInputStickerSet(doc);
                             if (set == null || set instanceof TLRPC.TL_inputStickerSetEmpty) {
                                 param.setResult(null);
@@ -212,17 +216,21 @@ public class Main {
 
             Theme.ResourcesProvider resProvider = fResourcesProvider != null ? (Theme.ResourcesProvider) fResourcesProvider.get(viewer) : null;
 
-            int icon = 0;
-            try {
-                Context ctx = menu.getContext();
-                icon = ctx.getResources().getIdentifier("msg_send", "drawable", ctx.getPackageName());
-            } catch (Throwable ignored) {}
-            if (icon == 0) {
+            int icon = cachedSendIcon;
+            if (icon < 0) {
+                icon = 0;
                 try {
-                    Class<?> rDraw = Class.forName("org.telegram.messenger.R$drawable");
-                    Field f = rDraw.getField("msg_send");
-                    icon = f.getInt(null);
+                    Context ctx = menu.getContext();
+                    icon = ctx.getResources().getIdentifier("msg_send", "drawable", ctx.getPackageName());
                 } catch (Throwable ignored) {}
+                if (icon == 0) {
+                    try {
+                        Class<?> rDraw = Class.forName("org.telegram.messenger.R$drawable");
+                        Field f = rDraw.getField("msg_send");
+                        icon = f.getInt(null);
+                    } catch (Throwable ignored) {}
+                }
+                cachedSendIcon = icon;
             }
 
             final boolean sendWithPack = (mode == 0);
