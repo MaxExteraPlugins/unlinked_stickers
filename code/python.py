@@ -21,7 +21,7 @@ __id__          = "unlinked_stickers"
 __name__        = "Unlinked Stickers"
 __description__ = "Send stickers from any pack as your own uploaded documents, detached from the original sticker set. \n\nIdea's author: @mishabotov"
 __author__      = "@itNotMax - @MaxExteraPlugins"
-__version__ = "1.4.6"
+__version__ = "1.4.7"
 __icon__        = "MaxExteraPluginsStickers/26"
 __min_version__ = "12.10.6"
 __app_version__ = ">=12.10.6"
@@ -222,16 +222,10 @@ class _StickerSendHook:
 # ============================================================
 # MaxExteraPlugins Shared Author & Channel Subscription Module
 # ============================================================
-
-# ============================================================
-# MaxExteraPlugins Shared Author & Channel Subscription Module
-# ============================================================
-
-# ============================================================
-# MaxExteraPlugins Shared Author & Channel Subscription Module
-# ============================================================
 class AuthorChannelHelper:
     CONFIG_URL = "https://raw.githubusercontent.com/MaxExteraPlugins/config/main/links.json"
+    GLOBAL_PREFS_NAME = "max_extera_plugins_global"
+    HINT_TAG = "mep_sub_hint_cell"
 
     DEFAULT_LINKS = {
         "channel_username": "MaxExteraPlugins",
@@ -239,31 +233,17 @@ class AuthorChannelHelper:
         "header": {"ru": "MaxExteraPlugins", "en": "MaxExteraPlugins"},
         "buttons": [
             {"title": {"ru": "Канал автора", "en": "Author's Channel"}, "icon": "msg_channel", "url": "https://t.me/MaxExteraPlugins"},
-            {"title": {"ru": "Поддержать автора", "en": "Support author"}, "icon": "msg_share", "url": "https://t.me/itNotMax"},
-            {"title": {"ru": "Сообщить о баге", "en": "Report a bug"}, "icon": "msg_help", "url": "https://t.me/itNotMax"}
+            {"title": {"ru": "Сообщить о баге", "en": "Report a bug"}, "icon": "msg_help", "url": "https://t.me/MaxExteraBot"}
         ]
     }
 
     _TEXTS = {
-        "install_card_title": {"ru": "Подпишитесь на канал", "en": "Subscribe to channel"},
-        "install_card_msg": {
-            "ru": (
-                "Мы делаем плагины бесплатными и доступными для всех: пожалуйста, "
-                "поддержите нас подпиской на официальный канал @MaxExteraPlugins.\n\n"
-                "Там публикуются обновления, важные новости и анонсы новых плагинов."
-            ),
-            "en": (
-                "We keep our plugins free and accessible for everyone: please "
-                "support us by subscribing to our official channel @MaxExteraPlugins.\n\n"
-                "Updates, news, and new plugin announcements are published there."
-            )
+        "hint_title": {"ru": "MaxExteraPlugins", "en": "MaxExteraPlugins"},
+        "hint_subtitle": {
+            "ru": "Вы используете наши плагины — будем рады подписке!",
+            "en": "You use our plugins — we'd appreciate your subscription!"
         },
-        "open_channel_btn": {"ru": "Перейти на канал", "en": "Open channel"},
-        "remind_later_btn": {"ru": "Напомнить позже", "en": "Remind later"},
-        "never_show_btn": {"ru": "Больше не показывать", "en": "Don't show again"},
-        "sub_thank_you": {"ru": "Спасибо за подписку на наш канал!", "en": "Thank you for subscribing to our channel!"},
         "settings_channel": {"ru": "Канал автора", "en": "Author's Channel"},
-        "settings_donate": {"ru": "Поддержать автора", "en": "Support author"},
         "settings_bug_report": {"ru": "Сообщить о баге", "en": "Report a bug"}
     }
 
@@ -285,33 +265,125 @@ class AuthorChannelHelper:
         self.plugin = plugin
         self.icon_sticker = icon_sticker or getattr(plugin, "__icon__", "MaxExteraPluginsStickers/1")
         self._stopped = False
-        self._active_dialog = None
+        self._not_sub_verified = False
+        self._recheck_on_resume = False
+        self._dialogs_hooks = []
+
+    def _get_global_prefs(self):
+        try:
+            from org.telegram.messenger import ApplicationLoader
+            ctx = ApplicationLoader.applicationContext
+            if ctx is not None:
+                return ctx.getSharedPreferences(self.GLOBAL_PREFS_NAME, 0)
+        except Exception:
+            pass
+        return None
+
+    def _get_g_bool(self, key: str, default: bool = False) -> bool:
+        try:
+            prefs = self._get_global_prefs()
+            if prefs is not None:
+                return bool(prefs.getBoolean(key, default))
+        except Exception:
+            pass
+        return default
+
+    def _set_g_bool(self, key: str, val: bool):
+        try:
+            prefs = self._get_global_prefs()
+            if prefs is not None:
+                prefs.edit().putBoolean(key, bool(val)).apply()
+        except Exception:
+            pass
+
+    def _get_g_long(self, key: str, default: int = 0) -> int:
+        try:
+            prefs = self._get_global_prefs()
+            if prefs is not None:
+                return int(prefs.getLong(key, int(default)))
+        except Exception:
+            pass
+        return int(default)
+
+    def _set_g_long(self, key: str, val: int):
+        try:
+            prefs = self._get_global_prefs()
+            if prefs is not None:
+                prefs.edit().putLong(key, int(val)).apply()
+        except Exception:
+            pass
+
+    def _get_g_str(self, key: str, default=None):
+        try:
+            prefs = self._get_global_prefs()
+            if prefs is not None:
+                return prefs.getString(key, default)
+        except Exception:
+            pass
+        return default
+
+    def _set_g_str(self, key: str, val: str):
+        try:
+            prefs = self._get_global_prefs()
+            if prefs is not None:
+                prefs.edit().putString(key, str(val)).apply()
+        except Exception:
+            pass
+
+    def _is_globally_dismissed(self) -> bool:
+        if self._get_g_bool("sub_card_dismissed", False):
+            return True
+        try:
+            if bool(self.plugin.get_setting("never_show_sub_prompt", False)):
+                self._set_g_bool("sub_card_dismissed", True)
+                return True
+        except Exception:
+            pass
+        return False
+
+    def _is_globally_subscribed(self) -> bool:
+        if self._get_g_bool("sub_was_subscribed", False):
+            return True
+        try:
+            if bool(self.plugin.get_setting("was_subscribed", False)):
+                self._set_g_bool("sub_was_subscribed", True)
+                return True
+        except Exception:
+            pass
+        return False
 
     def on_load(self):
         self._stopped = False
-        self._active_dialog = None
+        self._not_sub_verified = False
+        self._recheck_on_resume = False
         self._load_remote_links_async()
-        self._check_initial_subscription_flow()
+        if not self._is_globally_dismissed() and not self._is_globally_subscribed():
+            self._install_dialogs_hooks()
+            self._check_initial_subscription_flow()
 
     def on_event(self, event_type):
         try:
-            if self._stopped or self.plugin.get_setting("was_subscribed", False):
+            if self._stopped or not self._recheck_on_resume:
+                return
+            if self._is_globally_dismissed() or self._is_globally_subscribed():
+                self._recheck_on_resume = False
+                self._hide_hint_now()
                 return
             name = str(event_type).upper()
             if name.endswith("START") or name.endswith("RESUME"):
+                self._recheck_on_resume = False
                 def _bg_check():
                     try:
-                        if self._stopped or self.plugin.get_setting("was_subscribed", False):
+                        if self._stopped:
                             return
                         if self.is_subscribed():
-                            def _ui_done():
-                                if self._stopped:
-                                    return
+                            self._set_g_bool("sub_was_subscribed", True)
+                            try:
                                 self.plugin.set_setting("was_subscribed", True)
-                                self._dismiss_active_dialog()
-                                self._notify_subscribed()
-                            from android_utils import run_on_ui_thread
-                            run_on_ui_thread(_ui_done)
+                            except Exception:
+                                pass
+                            self._not_sub_verified = False
+                            self._hide_hint_now()
                     except Exception:
                         pass
                 from client_utils import run_on_queue, EXTERNAL_NETWORK_QUEUE
@@ -321,18 +393,21 @@ class AuthorChannelHelper:
 
     def on_unload(self):
         self._stopped = True
-        self._dismiss_active_dialog()
+        self._unhook_dialogs()
 
     def is_allowed(self) -> bool:
         return True
 
     def _get_links(self) -> dict:
-        raw = self.plugin.get_setting("remote_links_cache", None)
+        import json
+        raw = self._get_g_str("remote_links_cache", None)
+        if not raw:
+            raw = self.plugin.get_setting("remote_links_cache", None)
         if raw:
             try:
-                import json
-                data = json.loads(raw)
-                if isinstance(data, dict): return data
+                data = json.loads(str(raw))
+                if isinstance(data, dict):
+                    return data
             except Exception:
                 pass
         return self.DEFAULT_LINKS
@@ -344,9 +419,13 @@ class AuthorChannelHelper:
                     return
                 import time, urllib.request, json
                 now = int(time.time())
-                last_ts = int(self.plugin.get_setting("remote_links_cache_ts", 0) or 0)
-                if now - last_ts < 21600 and self.plugin.get_setting("remote_links_cache", None):
-                    if not int(self.plugin.get_setting("resolved_channel_id", 0) or 0):
+                last_ts = self._get_g_long("remote_links_cache_ts", 0)
+                if not last_ts:
+                    last_ts = int(self.plugin.get_setting("remote_links_cache_ts", 0) or 0)
+                cached = self._get_g_str("remote_links_cache", None) or self.plugin.get_setting("remote_links_cache", None)
+                if now - last_ts < 21600 and cached:
+                    cid = self._get_g_long("resolved_channel_id", 0) or int(self.plugin.get_setting("resolved_channel_id", 0) or 0)
+                    if not cid:
                         links = self._get_links()
                         self._resolve_channel_in_telegram(links.get("channel_username", "MaxExteraPlugins"))
                     return
@@ -355,8 +434,14 @@ class AuthorChannelHelper:
                     if resp.status == 200 and not self._stopped:
                         data = json.loads(resp.read().decode("utf-8"))
                         if isinstance(data, dict):
-                            self.plugin.set_setting("remote_links_cache", json.dumps(data))
-                            self.plugin.set_setting("remote_links_cache_ts", now)
+                            raw_str = json.dumps(data)
+                            self._set_g_str("remote_links_cache", raw_str)
+                            self._set_g_long("remote_links_cache_ts", now)
+                            try:
+                                self.plugin.set_setting("remote_links_cache", raw_str)
+                                self.plugin.set_setting("remote_links_cache_ts", now)
+                            except Exception:
+                                pass
                             self._resolve_channel_in_telegram(data.get("channel_username", "MaxExteraPlugins"))
             except Exception:
                 pass
@@ -391,7 +476,8 @@ class AuthorChannelHelper:
                 return
             acc = int(UserConfig.selectedAccount)
             mc = MessagesController.getInstance(acc)
-            if not mc: return
+            if not mc:
+                return
             req = TLRPC.TL_contacts_resolveUsername()
             req.username = clean_user
             helper_ref = self
@@ -406,9 +492,13 @@ class AuthorChannelHelper:
                         except Exception:
                             pass
                         c = chats.get(0)
-                        cid = getattr(c, "id", 0)
+                        cid = int(getattr(c, "id", 0) or 0)
                         if cid > 0:
-                            helper_ref.plugin.set_setting("resolved_channel_id", int(cid))
+                            helper_ref._set_g_long("resolved_channel_id", cid)
+                            try:
+                                helper_ref.plugin.set_setting("resolved_channel_id", cid)
+                            except Exception:
+                                pass
                 except Exception:
                     pass
             ConnectionsManager.getInstance(acc).sendRequest(req, RequestCallback(_on_resolved, acc))
@@ -421,7 +511,7 @@ class AuthorChannelHelper:
             from java.lang import Long as JLong
             links = self._get_links()
             target = str(links.get("channel_username", "MaxExteraPlugins") or "MaxExteraPlugins").lower().lstrip("@")
-            saved_cid = int(self.plugin.get_setting("resolved_channel_id", 0) or 0)
+            saved_cid = self._get_g_long("resolved_channel_id", 0) or int(self.plugin.get_setting("resolved_channel_id", 0) or 0)
 
             for acc in range(UserConfig.MAX_ACCOUNT_COUNT):
                 try:
@@ -452,7 +542,11 @@ class AuthorChannelHelper:
                                 cid = int(getattr(chat, "id", 0) or 0)
                                 if cid and not saved_cid:
                                     saved_cid = cid
-                                    self.plugin.set_setting("resolved_channel_id", cid)
+                                    self._set_g_long("resolved_channel_id", cid)
+                                    try:
+                                        self.plugin.set_setting("resolved_channel_id", cid)
+                                    except Exception:
+                                        pass
                                 left = bool(getattr(chat, "left", True))
                                 kicked = bool(getattr(chat, "kicked", False))
                                 if not left and not kicked:
@@ -492,7 +586,11 @@ class AuthorChannelHelper:
                                                 if uname == target:
                                                     if not saved_cid:
                                                         saved_cid = cid
-                                                        self.plugin.set_setting("resolved_channel_id", cid)
+                                                        self._set_g_long("resolved_channel_id", cid)
+                                                        try:
+                                                            self.plugin.set_setting("resolved_channel_id", cid)
+                                                        except Exception:
+                                                            pass
                                                     left = bool(getattr(c, "left", True))
                                                     kicked = bool(getattr(c, "kicked", False))
                                                     if not left and not kicked:
@@ -501,36 +599,29 @@ class AuthorChannelHelper:
                             pass
 
                     # 4. Storage check (SQLite on disk)
-                    if storage is not None:
-                        if saved_cid:
-                            try:
-                                if storage.containsLocalDialog(JLong(-saved_cid)):
-                                    c_sync = storage.getChatSync(JLong(saved_cid))
-                                    if c_sync is not None:
-                                        left = bool(getattr(c_sync, "left", True))
-                                        kicked = bool(getattr(c_sync, "kicked", False))
-                                        if not left and not kicked:
-                                            return True
-                                    else:
+                    if storage is not None and saved_cid:
+                        try:
+                            if storage.containsLocalDialog(JLong(-saved_cid)):
+                                c_sync = storage.getChatSync(JLong(saved_cid))
+                                if c_sync is not None:
+                                    left = bool(getattr(c_sync, "left", True))
+                                    kicked = bool(getattr(c_sync, "kicked", False))
+                                    if not left and not kicked:
                                         return True
-                            except Exception:
-                                pass
+                                else:
+                                    return True
+                        except Exception:
+                            pass
 
                         try:
                             db = storage.getDatabase()
                             if db is not None:
-                                if saved_cid:
-                                    try:
-                                        cur = db.queryFinalized("SELECT did FROM dialogs WHERE did = ?", [JLong(-saved_cid)])
-                                        if cur is not None:
-                                            has_row = bool(cur.next())
-                                            cur.dispose()
-                                            if has_row:
-                                                return True
-                                    except Exception:
-                                        pass
-
-                                pass
+                                cur = db.queryFinalized("SELECT did FROM dialogs WHERE did = ?", [JLong(-saved_cid)])
+                                if cur is not None:
+                                    has_row = bool(cur.next())
+                                    cur.dispose()
+                                    if has_row:
+                                        return True
                         except Exception:
                             pass
                 except Exception:
@@ -539,19 +630,16 @@ class AuthorChannelHelper:
             pass
         return False
 
-    def prepend_settings(self, original_items=None) -> list:
-        from ui.settings import Header, Text, Divider
-
-        if original_items and any(getattr(x, "text", "") == "MaxExteraPlugins" for x in original_items if type(x).__name__ == "Header"):
-            return original_items
-
+    def _build_author_items(self):
+        from ui.settings import Header, Text
         links = self._get_links()
         buttons_config = links.get("buttons")
 
         author_items = []
         if isinstance(buttons_config, list):
             for btn in buttons_config:
-                if not isinstance(btn, dict): continue
+                if not isinstance(btn, dict):
+                    continue
                 raw_url = btn.get("url")
                 if isinstance(raw_url, dict):
                     keys = [
@@ -573,7 +661,8 @@ class AuthorChannelHelper:
                 else:
                     url = ""
 
-                if not url: continue
+                if not url:
+                    continue
 
                 title_data = btn.get("title")
                 if isinstance(title_data, dict):
@@ -583,7 +672,8 @@ class AuthorChannelHelper:
                 else:
                     title = btn.get("title_ru" if self.is_ru() else "title_en") or btn.get("title_ru") or btn.get("title_en") or ""
 
-                if not title: continue
+                if not title:
+                    continue
                 icon = str(btn.get("icon") or "msg_channel").strip()
 
                 def make_click(u):
@@ -593,188 +683,294 @@ class AuthorChannelHelper:
         else:
             for k, text_key, icon_name in [
                 ("channel_url", "settings_channel", "msg_channel"),
-                ("donate_url", "settings_donate", "msg_share"),
                 ("bug_report_url", "settings_bug_report", "msg_help")
             ]:
                 u = str(links.get(k) or "").strip()
                 if u:
                     author_items.append(Text(text=self.tr(text_key), icon=icon_name, on_click=lambda v=None, target_u=u: self._open_url(target_u, v)))
 
-        res = []
+        hdr = links.get("header") or "MaxExteraPlugins"
+        if isinstance(hdr, dict):
+            hdr_text = hdr.get("ru" if self.is_ru() else "en") or hdr.get("ru") or hdr.get("en") or "MaxExteraPlugins"
+        else:
+            hdr_text = str(hdr)
+        return hdr_text, author_items
+
+    def append_settings(self, original_items=None) -> list:
+        from ui.settings import Header, Divider
+
+        if original_items and any(getattr(x, "text", "") == "MaxExteraPlugins" for x in original_items if type(x).__name__ == "Header"):
+            return original_items
+
+        hdr_text, author_items = self._build_author_items()
+        res = list(original_items) if original_items else []
         if author_items:
-            hdr = links.get("header") or "MaxExteraPlugins"
-            if isinstance(hdr, dict):
-                hdr_text = hdr.get("ru" if self.is_ru() else "en") or hdr.get("ru") or hdr.get("en") or "MaxExteraPlugins"
-            else:
-                hdr_text = str(hdr)
+            if res and type(res[-1]).__name__ != "Divider":
+                res.append(Divider())
             res.append(Header(text=hdr_text))
             res.extend(author_items)
-            res.append(Divider())
-
-        if original_items:
-            res.extend(original_items)
         return res
 
-    def _dismiss_active_dialog(self):
+    def prepend_settings(self, original_items=None) -> list:
+        return self.append_settings(original_items)
+
+    def _is_main_dialogs_screen(self, fragment) -> bool:
         try:
-            if self._active_dialog is not None:
-                self._active_dialog.dismiss()
+            if fragment is None:
+                return False
+            if str(fragment.getClass().getName()) != "org.telegram.ui.DialogsActivity":
+                return False
+            from hook_utils import get_private_field
+            try:
+                fid = get_private_field(fragment, "folderId")
+                if fid is not None and int(fid) != 0:
+                    return False
+            except Exception:
+                pass
+            try:
+                only_sel = get_private_field(fragment, "onlySelect")
+                if bool(only_sel):
+                    return False
+            except Exception:
+                pass
+            return True
+        except Exception:
+            return False
+
+    def _get_current_dialogs_fragment(self):
+        try:
+            from java import jclass
+            LaunchActivity = jclass("org.telegram.ui.LaunchActivity")
+            if hasattr(LaunchActivity, "getLastFragmentIncludeMainTabs"):
+                f = LaunchActivity.getLastFragmentIncludeMainTabs()
+                if f is not None and self._is_main_dialogs_screen(f):
+                    return f
         except Exception:
             pass
-        self._active_dialog = None
-
-    def _is_dialog_active(self) -> bool:
         try:
-            if self._active_dialog is not None:
-                dlg = self._active_dialog.get_dialog() if hasattr(self._active_dialog, "get_dialog") else self._active_dialog
-                return bool(dlg is not None and dlg.isShowing())
+            from client_utils import get_last_fragment
+            f = get_last_fragment()
+            if f is not None and self._is_main_dialogs_screen(f):
+                return f
         except Exception:
             pass
-        return False
+        return None
 
-    def _notify_subscribed(self):
+    def _install_dialogs_hooks(self):
+        if self._dialogs_hooks:
+            return
         try:
-            from ui.bulletin import BulletinHelper
-            BulletinHelper.show_success(self.tr("sub_thank_you"))
+            from hook_utils import find_class
+            from base_plugin import MethodHook
+            hook_all = getattr(self.plugin, "hook_all_methods", None)
+            if hook_all is None:
+                return
+            dialogs_clazz = find_class("org.telegram.ui.DialogsActivity")
+            if dialogs_clazz is None:
+                return
+            helper_ref = self
+
+            class _MepDialogsHook(MethodHook):
+                def after_hooked_method(self, param):
+                    try:
+                        if helper_ref._stopped or not helper_ref._not_sub_verified:
+                            return
+                        if helper_ref._is_globally_dismissed() or helper_ref._is_globally_subscribed():
+                            helper_ref._hide_hint_on_fragment(param.thisObject)
+                            return
+                        helper_ref._show_hint_on_fragment(param.thisObject)
+                    except Exception:
+                        pass
+
+            h_cls = _MepDialogsHook()
+            for mname in ("onResume", "onBecomeFullyVisible"):
+                try:
+                    uh = hook_all(dialogs_clazz, mname, h_cls)
+                    if uh is not None:
+                        if isinstance(uh, (list, tuple, set)):
+                            self._dialogs_hooks.extend([h for h in uh if h is not None])
+                        else:
+                            self._dialogs_hooks.append(uh)
+                except Exception:
+                    pass
+        except Exception:
+            pass
+
+    def _unhook_dialogs(self):
+        unhook = getattr(self.plugin, "unhook_method", None)
+        if unhook is not None:
+            for h in self._dialogs_hooks:
+                try:
+                    unhook(h)
+                except Exception:
+                    pass
+        self._dialogs_hooks = []
+
+    def _dismiss_hint_forever(self, top_panel, cell):
+        self._set_g_bool("sub_card_dismissed", True)
+        self._not_sub_verified = False
+        self._recheck_on_resume = False
+        self._unhook_dialogs()
+        try:
+            from android.view import View
+            if top_panel is not None and cell is not None:
+                if hasattr(top_panel, "setViewVisible"):
+                    top_panel.setViewVisible(cell, False)
+                else:
+                    cell.setVisibility(View.GONE)
+        except Exception:
+            pass
+
+    def _hide_hint_on_fragment(self, fragment):
+        try:
+            if fragment is None:
+                return
+            from hook_utils import get_private_field
+            from android.view import View
+            top_panel = get_private_field(fragment, "topPanelLayout")
+            if top_panel is None:
+                return
+            cell = top_panel.findViewWithTag(self.HINT_TAG)
+            if cell is not None:
+                if hasattr(top_panel, "setViewVisible"):
+                    top_panel.setViewVisible(cell, False)
+                else:
+                    cell.setVisibility(View.GONE)
+        except Exception:
+            pass
+
+    def _hide_hint_now(self):
+        def _ui():
+            try:
+                self._hide_hint_on_fragment(self._get_current_dialogs_fragment())
+            except Exception:
+                pass
+        try:
+            from android_utils import run_on_ui_thread
+            run_on_ui_thread(_ui)
+        except Exception:
+            pass
+
+    def _show_hint_on_fragment(self, fragment):
+        try:
+            if self._stopped or not self._is_main_dialogs_screen(fragment):
+                return
+            if self._is_globally_dismissed() or self._is_globally_subscribed():
+                self._hide_hint_on_fragment(fragment)
+                return
+            from hook_utils import get_private_field
+            from android.view import View
+            top_panel = get_private_field(fragment, "topPanelLayout")
+            if top_panel is None:
+                return
+
+            cell = None
+            try:
+                cell = top_panel.findViewWithTag(self.HINT_TAG)
+            except Exception:
+                cell = None
+
+            if cell is not None:
+                try:
+                    if cell.getVisibility() == View.VISIBLE:
+                        return
+                except Exception:
+                    pass
+
+            if cell is None:
+                from hook_utils import find_class
+                from android_utils import OnClickListener
+                hint_cls = find_class("org.telegram.ui.Cells.DialogsHintCell")
+                if hint_cls is None:
+                    return
+                ctx = top_panel.getContext()
+                if ctx is None:
+                    return
+                cell = hint_cls(ctx)
+                try:
+                    cell.setTag(self.HINT_TAG)
+                except Exception:
+                    pass
+                try:
+                    from org.telegram.ui.ActionBar import Theme
+                    cell.setBackground(Theme.getSelectorDrawable(False))
+                except Exception:
+                    pass
+                top_panel.addView(cell)
+
+            title = self.tr("hint_title")
+            sub = self.tr("hint_subtitle")
+            try:
+                cell.setText(title, sub, False, False)
+            except Exception:
+                try:
+                    cell.setText(title, sub)
+                except Exception:
+                    pass
+
+            from android_utils import OnClickListener
+            links = self._get_links()
+            url = str(links.get("channel_url") or "https://t.me/MaxExteraPlugins")
+
+            def _on_click(v):
+                self._recheck_on_resume = True
+                self._open_url(url, v)
+
+            def _on_close(v):
+                self._dismiss_hint_forever(top_panel, cell)
+
+            cell.setOnClickListener(OnClickListener(_on_click))
+            try:
+                cell.setOnCloseListener(OnClickListener(_on_close))
+            except Exception:
+                pass
+            try:
+                cell.updateColors()
+            except Exception:
+                pass
+            try:
+                if hasattr(top_panel, "setViewVisible"):
+                    top_panel.setViewVisible(cell, True)
+                else:
+                    cell.setVisibility(View.VISIBLE)
+            except Exception:
+                pass
         except Exception:
             pass
 
     def _check_initial_subscription_flow(self):
         def flow():
             try:
-                if self._stopped or self.plugin.get_setting("never_show_sub_prompt", False):
+                if self._stopped or self._is_globally_dismissed() or self._is_globally_subscribed():
                     return
-
-                current_ver = str(getattr(self.plugin, "__version__", globals().get("__version__", "1.0.0")) or "1.0.0")
-                last_prompted_ver = self.plugin.get_setting("last_prompted_version", None)
-
-                # Only show on install (last_prompted_ver is None) or update (last_prompted_ver != current_ver)
-                if last_prompted_ver is not None and str(last_prompted_ver) == current_ver:
-                    return
-
                 if self.is_subscribed():
-                    self.plugin.set_setting("last_prompted_version", current_ver)
-                    self.plugin.set_setting("was_subscribed", True)
+                    self._set_g_bool("sub_was_subscribed", True)
+                    try:
+                        self.plugin.set_setting("was_subscribed", True)
+                    except Exception:
+                        pass
+                    self._unhook_dialogs()
                     return
-
-                if not self._stopped:
-                    self._show_subscription_prompt(current_ver)
+                if self._stopped or self._is_globally_dismissed():
+                    return
+                self._not_sub_verified = True
+                def _ui():
+                    try:
+                        if self._stopped or self._is_globally_dismissed() or self._is_globally_subscribed():
+                            return
+                        frag = self._get_current_dialogs_fragment()
+                        if frag is not None:
+                            self._show_hint_on_fragment(frag)
+                    except Exception:
+                        pass
+                from android_utils import run_on_ui_thread
+                run_on_ui_thread(_ui)
             except Exception:
                 pass
         from client_utils import run_on_queue, EXTERNAL_NETWORK_QUEUE
         run_on_queue(flow, EXTERNAL_NETWORK_QUEUE, 1500)
 
-    def _create_card_content(self, act, title_text, message_text):
-        try:
-            from android.widget import LinearLayout, TextView, ImageView
-            from android.view import Gravity
-            from org.telegram.messenger import AndroidUtilities
-            from org.telegram.ui.ActionBar import Theme
 
-            dp = AndroidUtilities.dp
-
-            layout = LinearLayout(act)
-            layout.setOrientation(LinearLayout.VERTICAL)
-            layout.setGravity(Gravity.CENTER_HORIZONTAL)
-            layout.setPadding(dp(24), dp(20), dp(24), dp(10))
-
-            sticker_drawable = None
-            if self.icon_sticker:
-                try:
-                    import client_utils as _cu
-                    _csd_fn = getattr(_cu, "create_sticker_drawable", None)
-                    if callable(_csd_fn):
-                        sticker_drawable = _csd_fn(self.icon_sticker, dp(120), dp(120))
-                except Exception:
-                    pass
-
-            if sticker_drawable is not None:
-                iv = ImageView(act)
-                iv.setImageDrawable(sticker_drawable)
-                lp_iv = LinearLayout.LayoutParams(dp(120), dp(120))
-                lp_iv.gravity = Gravity.CENTER_HORIZONTAL
-                lp_iv.bottomMargin = dp(14)
-                layout.addView(iv, lp_iv)
-
-            if title_text:
-                tt = TextView(act)
-                tt.setText(title_text)
-                tt.setTextSize(19.0)
-                tt.setTypeface(AndroidUtilities.bold())
-                tt.setTextColor(Theme.getColor(Theme.key_dialogTextBlack))
-                tt.setGravity(Gravity.CENTER_HORIZONTAL)
-                lp_t = LinearLayout.LayoutParams(-1, -2)
-                lp_t.bottomMargin = dp(8)
-                layout.addView(tt, lp_t)
-
-            if message_text:
-                mt = TextView(act)
-                mt.setText(message_text)
-                mt.setTextSize(15.0)
-                mt.setTextColor(Theme.getColor(Theme.key_dialogTextBlack))
-                mt.setLineSpacing(float(dp(3)), 1.0)
-                mt.setGravity(Gravity.CENTER_HORIZONTAL)
-                lp_m = LinearLayout.LayoutParams(-1, -2)
-                mt.setLayoutParams(lp_m)
-                layout.addView(mt)
-
-            return layout
-        except Exception:
-            return None
-
-    def _show_subscription_prompt(self, current_ver: str):
-        def show():
-            try:
-                if self._stopped or self._is_dialog_active(): return
-                from client_utils import get_last_fragment
-                frag = get_last_fragment()
-                if not frag: return
-                act = frag.getParentActivity()
-                if not act: return
-
-                links = self._get_links()
-                url = links.get("channel_url", "https://t.me/MaxExteraPlugins")
-
-                from ui.alert import AlertDialogBuilder
-                b = AlertDialogBuilder(act)
-                content = self._create_card_content(act, self.tr("install_card_title"), self.tr("install_card_msg"))
-                if content is not None:
-                    b.set_view(content)
-                else:
-                    b.set_title(self.tr("install_card_title"))
-                    b.set_message(self.tr("install_card_msg"))
-
-                def on_open_channel(dialog, which):
-                    self._dismiss_active_dialog()
-                    self.plugin.set_setting("last_prompted_version", current_ver)
-                    self._open_url(url)
-
-                def on_remind_later(dialog, which):
-                    self._dismiss_active_dialog()
-                    self.plugin.set_setting("last_prompted_version", current_ver)
-
-                def on_never_show(dialog, which):
-                    self._dismiss_active_dialog()
-                    self.plugin.set_setting("never_show_sub_prompt", True)
-                    self.plugin.set_setting("last_prompted_version", current_ver)
-
-                b.set_positive_button(self.tr("open_channel_btn"), on_open_channel)
-                b.set_neutral_button(self.tr("remind_later_btn"), on_remind_later)
-                b.set_negative_button(self.tr("never_show_btn"), on_never_show)
-
-                def on_dismiss(builder):
-                    self.plugin.set_setting("last_prompted_version", current_ver)
-                try:
-                    b.set_on_dismiss_listener(on_dismiss)
-                except Exception:
-                    pass
-
-                self._active_dialog = b.show()
-                self.plugin.set_setting("last_prompted_version", current_ver)
-            except Exception:
-                pass
-        from android_utils import run_on_ui_thread
-        run_on_ui_thread(show)
 
 class UnlinkedStickersPlugin(BasePlugin):
     def on_app_event(self, event_type):
@@ -836,7 +1032,7 @@ class UnlinkedStickersPlugin(BasePlugin):
         except Exception:
             items = []
         if hasattr(self, '_author_helper'):
-            return self._author_helper.prepend_settings(items)
+            return self._author_helper.append_settings(items)
         return items
 
     def _inner_create_settings(self):
