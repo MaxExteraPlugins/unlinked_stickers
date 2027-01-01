@@ -1,3 +1,9 @@
+## v1.4.10
+• убраны предупреждения `Deprecated TL class` в Python-части на exteraGram 13.5.0 (`TLMethod_contacts_resolveUsername`, `TLGen_InputStickerSet_inputStickerSetEmpty`)
+
+## v1.4.9
+• добавлена совместимость с exteraGram / AyuGram 13.5.0 (убраны прямые ссылки на `TLRPC.Document`, `InputStickerSet`, `TL_inputStickerSetEmpty` и `ContentPreviewViewerDelegate`)
+
 ## v1.4.8
 • обновлена минимальная поддерживаемая версия до 13.1.1
 • ссылки автора и кнопка исходного кода теперь встроены в плагин без фоновой загрузки из сети

@@ -172,10 +172,10 @@ public class Main {
                         public void beforeHookedMethod(MethodHookParam param) {
                             if (!enabled || !blockRecents) return;
                             if (param.args == null || param.args.length < 3) return;
-                            if (!(param.args[2] instanceof TLRPC.Document)) return;
-                            TLRPC.Document doc = (TLRPC.Document) param.args[2];
-                            TLRPC.InputStickerSet set = MessageObject.getInputStickerSet(doc);
-                            if (set == null || set instanceof TLRPC.TL_inputStickerSetEmpty) {
+                            if (param.args[2] == null || !param.args[2].getClass().getName().contains("Document")) return;
+                            Object doc = param.args[2];
+                            Object set = getInputStickerSetCompat(doc);
+                            if (set == null || set.getClass().getName().toLowerCase().contains("inputstickersetempty")) {
                                 param.setResult(null);
                             }
                         }
@@ -193,12 +193,10 @@ public class Main {
             if (fCurrentDocument == null) initReflection();
             if (fCurrentDocument == null) return;
 
-            final TLRPC.Document document = (TLRPC.Document) fCurrentDocument.get(viewer);
+            final Object document = fCurrentDocument.get(viewer);
             if (document == null) return;
 
-            if (!MessageObject.isStickerDocument(document) &&
-                !MessageObject.isAnimatedStickerDocument(document, true) &&
-                !MessageObject.isVideoSticker(document)) {
+            if (!isStickerDocCompat(document)) {
                 return;
             }
 
@@ -251,26 +249,88 @@ public class Main {
         }
     }
 
-    private static void doSendFromPreview(ContentPreviewViewer viewer, TLRPC.Document document, boolean sendWithPack) {
+    private static Object getInputStickerSetCompat(Object doc) {
         try {
-            long docId = document.id;
+            for (Method m : MessageObject.class.getMethods()) {
+                if ("getInputStickerSet".equals(m.getName()) && m.getParameterTypes().length == 1
+                        && m.getParameterTypes()[0].isInstance(doc)) {
+                    return m.invoke(null, doc);
+                }
+            }
+        } catch (Throwable ignored) {}
+        return null;
+    }
+
+    private static boolean isStickerDocCompat(Object doc) {
+        try {
+            for (Method m : MessageObject.class.getMethods()) {
+                String n = m.getName();
+                Class<?>[] pt = m.getParameterTypes();
+                if (("isStickerDocument".equals(n) || "isVideoSticker".equals(n))
+                        && pt.length == 1 && pt[0].isInstance(doc)) {
+                    if (Boolean.TRUE.equals(m.invoke(null, doc))) return true;
+                } else if ("isAnimatedStickerDocument".equals(n)
+                        && pt.length == 2 && pt[0].isInstance(doc) && pt[1] == boolean.class) {
+                    if (Boolean.TRUE.equals(m.invoke(null, doc, Boolean.TRUE))) return true;
+                }
+            }
+        } catch (Throwable ignored) {}
+        return false;
+    }
+
+    private static long getDocIdCompat(Object doc) {
+        if (doc == null) return 0L;
+        Class<?> c = doc.getClass();
+        while (c != null && c != Object.class) {
+            try {
+                Field f = c.getDeclaredField("id");
+                f.setAccessible(true);
+                return f.getLong(doc);
+            } catch (NoSuchFieldException ignored) {
+                c = c.getSuperclass();
+            } catch (Throwable ignored) {
+                return 0L;
+            }
+        }
+        return 0L;
+    }
+
+    private static void doSendFromPreview(ContentPreviewViewer viewer, Object document, boolean sendWithPack) {
+        try {
+            long docId = getDocIdCompat(document);
             if (sendWithPack) {
                 bypassSendWithPack.add(docId);
             } else {
                 bypassSendWithoutPack.add(docId);
             }
 
-            ContentPreviewViewer.ContentPreviewViewerDelegate delegate = null;
-            if (fDelegate != null) {
-                delegate = (ContentPreviewViewer.ContentPreviewViewerDelegate) fDelegate.get(viewer);
+            Object delegate = fDelegate != null ? fDelegate.get(viewer) : null;
+            boolean canSend = false;
+            if (delegate != null) {
+                try {
+                    Method mCan = delegate.getClass().getMethod("canSendSticker");
+                    canSend = Boolean.TRUE.equals(mCan.invoke(delegate));
+                } catch (Throwable ignored) {}
             }
 
-            if (delegate != null && delegate.canSendSticker()) {
+            if (delegate != null && canSend) {
                 String query = fCurrentQuery != null ? (String) fCurrentQuery.get(viewer) : null;
                 Object parent = fParentObject != null ? fParentObject.get(viewer) : null;
-                delegate.sendSticker(document, query, parent, true, 0, 0);
+                for (Method m : delegate.getClass().getMethods()) {
+                    if ("sendSticker".equals(m.getName()) && m.getParameterTypes().length == 6) {
+                        m.invoke(delegate, document, query, parent, Boolean.TRUE, Integer.valueOf(0), Integer.valueOf(0));
+                        break;
+                    }
+                }
             } else {
-                long dialogId = delegate != null ? delegate.getDialogId() : 0;
+                long dialogId = 0;
+                if (delegate != null) {
+                    try {
+                        Method mDid = delegate.getClass().getMethod("getDialogId");
+                        Object res = mDid.invoke(delegate);
+                        if (res instanceof Number) dialogId = ((Number) res).longValue();
+                    } catch (Throwable ignored) {}
+                }
                 if (dialogId == 0) {
                     BaseFragment last = LaunchActivity.getLastFragment();
                     if (last instanceof ChatActivity) {
@@ -279,9 +339,15 @@ public class Main {
                 }
                 if (dialogId != 0) {
                     int account = UserConfig.selectedAccount;
-                    SendMessagesHelper.getInstance(account).sendSticker(
-                        document, null, dialogId, null, null, null, null, null, true, 0, 0, false, null, null, 0, 0, null
-                    );
+                    SendMessagesHelper smh = SendMessagesHelper.getInstance(account);
+                    for (Method m : smh.getClass().getMethods()) {
+                        if ("sendSticker".equals(m.getName()) && m.getParameterTypes().length == 17) {
+                            m.invoke(smh, document, null, Long.valueOf(dialogId), null, null, null, null, null,
+                                    Boolean.TRUE, Integer.valueOf(0), Integer.valueOf(0), Boolean.FALSE, null, null,
+                                    Integer.valueOf(0), Integer.valueOf(0), null);
+                            break;
+                        }
+                    }
                 }
             }
         } catch (Throwable t) {

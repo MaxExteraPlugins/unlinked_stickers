@@ -21,7 +21,18 @@ __id__          = "unlinked_stickers"
 __name__        = "Unlinked Stickers"
 __description__ = "Send stickers from any pack as your own uploaded documents, detached from the original sticker set. \n\nIdea's author: @mishabotov"
 __author__      = "@itNotMax - @MaxExteraPlugins"
-__version__ = "1.4.8"
+__version__ = "1.4.10"
+
+def _tl_new_compat(*names):
+    for _n in names:
+        try:
+            _c = jclass(_n)
+            if _c is not None:
+                return _c()
+        except Exception:
+            pass
+    return None
+
 __icon__        = "MaxExteraPluginsStickers/26"
 __min_version__ = "13.1.1"
 __app_version__ = ">=12.10.6"
@@ -450,7 +461,7 @@ class AuthorChannelHelper:
             mc = MessagesController.getInstance(acc)
             if not mc:
                 return
-            req = TLRPC.TL_contacts_resolveUsername()
+            req = _tl_new_compat("org.telegram.tlgen.TLMethod_contacts_resolveUsername", "org.telegram.tgnet.TLRPC$TL_contacts_resolveUsername")
             req.username = clean_user
             helper_ref = self
             def _on_resolved(response, error):
@@ -1195,7 +1206,7 @@ class UnlinkedStickersPlugin(BasePlugin):
                 return False
             attr        = self._get_sticker_attribute(document)
             sticker_set = getattr(attr, "stickerset", None) if attr is not None else None
-            return sticker_set is None or isinstance(sticker_set, TLRPC.TL_inputStickerSetEmpty)
+            return sticker_set is None or "inputStickerSetEmpty" in str(sticker_set.getClass().getSimpleName()).lower()
         except Exception:
             return False
 
@@ -1387,7 +1398,7 @@ class UnlinkedStickersPlugin(BasePlugin):
             attr.mask_coords = getattr(source_attr, "mask_coords", None)
         except Exception:
             pass
-        attr.stickerset = TLRPC.TL_inputStickerSetEmpty()
+        attr.stickerset = _tl_new_compat("org.telegram.tlgen.TLGen_InputStickerSet_inputStickerSetEmpty", "org.telegram.tgnet.TLRPC$TL_inputStickerSetEmpty")
         return attr
 
     def _default_file_name(self, mime_type: str) -> str:
